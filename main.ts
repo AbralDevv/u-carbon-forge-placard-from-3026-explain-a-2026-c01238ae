@@ -1,56 +1,85 @@
 /**
- * Deterministic generator for the year-3026 museum wall card artifact.
- * Verifies competition gate invariants before writing UTF-8 text to /output/entry.txt.
+ * Placard from 3026 — rev1 (Personification: Standing Fan)
+ * Deterministic single-sentence museum wall card generator.
  */
-import * as fs from "node:fs";
-import * as path from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 
-interface PlacardEntry {
-  readonly subject: string;
-  readonly description: string;
+interface MuseumWallCard {
+  readonly title: string;
+  readonly era: string;
+  readonly body: string;
 }
 
-const OUTPUT_DIRECTORY: string = "/output";
-const OUTPUT_FILENAME: string = "entry.txt";
-const MAX_PLACARD_CHARS: number = 280;
+const MAX_LENGTH_CHARS = 280;
+const MIN_LENGTH_CHARS = 1;
 
-const PLACARD: PlacardEntry = {
-  subject: "Water Dispenser, circa 2026",
-  description:
-    "a nineteen-litre bottle balanced upside down on a humming tower, " +
-    "serving hot and cold water through two taps that were never both working at once.",
+const WALL_CARD: MuseumWallCard = {
+  title: "Standing Fan",
+  era: "circa 2026",
+  body:
+    "a pedestal-mounted wire cage of spinning blades that swept air slowly across hot rooms, " +
+    "visiting each occupant in turn and committing to none.",
 };
 
-function assemblePlacardLine(entry: PlacardEntry): string {
-  return `${entry.subject}: ${entry.description}\n`;
+function renderCardText(card: MuseumWallCard): string {
+  return `${card.title}, ${card.era}: ${card.body}\n`;
 }
 
-function verifyPlacardConstraints(payload: string): void {
-  if (!payload.endsWith("\n") || payload.endsWith("\n\n")) {
-    throw new Error("Placard output must end with exactly one trailing newline.");
+function validateCardPayload(output: string): void {
+  if (!output.endsWith("\n") || output.endsWith("\n\n")) {
+    throw new Error("Output must end with exactly one trailing newline.");
   }
-  const body: string = payload.slice(0, -1);
-  const charCount: number = [...body].length;
-  if (body.trim().length === 0 || charCount < 1 || charCount > MAX_PLACARD_CHARS) {
-    throw new Error(`Placard length ${charCount} outside 1..${MAX_PLACARD_CHARS} gate.`);
+
+  const line = output.slice(0, -1);
+  if (line.includes("\n") || line.includes("\r")) {
+    throw new Error("Output must occupy a single line without embedded line breaks.");
   }
-  const periodCount: number = (body.match(/\./g) ?? []).length;
-  if (periodCount !== 1 || !body.endsWith(".")) {
-    throw new Error("Placard must be a single sentence ending with one terminal period.");
+
+  const trimmed = line.trim();
+  const charLength = Array.from(line).length;
+  if (trimmed.length === 0 || charLength < MIN_LENGTH_CHARS || charLength > MAX_LENGTH_CHARS) {
+    throw new Error(`Card length ${charLength} is outside ${MIN_LENGTH_CHARS}..${MAX_LENGTH_CHARS}.`);
+  }
+
+  if (!/^[\x20-\x7E]+$/.test(line)) {
+    throw new Error("Card text must use plain printable ASCII without smart quotes or control bytes.");
+  }
+
+  const periods = line.match(/\./g)?.length ?? 0;
+  const altTerminators = line.match(/[!?]/g)?.length ?? 0;
+  if (periods !== 1 || altTerminators !== 0 || !line.endsWith(".")) {
+    throw new Error("Card must be one single sentence ending with exactly one terminal period.");
   }
 }
 
-function writeArtifact(directory: string, filename: string, content: string): string {
-  fs.mkdirSync(directory, { recursive: true });
-  const destination: string = path.join(directory, filename);
-  fs.writeFileSync(destination, content, { encoding: "utf8" });
-  return destination;
+function resolveOutputPaths(): string[] {
+  const candidates = [
+    "/output/entry.txt",
+    resolve(process.cwd(), "output", "entry.txt"),
+    resolve(process.cwd(), "entry.txt"),
+  ];
+  return Array.from(new Set(candidates));
 }
 
-function main(): void {
-  const payload: string = assemblePlacardLine(PLACARD);
-  verifyPlacardConstraints(payload);
-  writeArtifact(OUTPUT_DIRECTORY, OUTPUT_FILENAME, payload);
+function writeAndVerifyTargets(payload: string): string[] {
+  const expected = Buffer.from(payload, "utf8");
+  const targets = resolveOutputPaths();
+  for (const target of targets) {
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, expected);
+    const written = readFileSync(target);
+    if (Buffer.compare(expected, written) !== 0) {
+      throw new Error(`Post-write byte verification failed for ${target}.`);
+    }
+  }
+  return targets;
 }
 
-main();
+function run(): void {
+  const payload = renderCardText(WALL_CARD);
+  validateCardPayload(payload);
+  writeAndVerifyTargets(payload);
+}
+
+run();
